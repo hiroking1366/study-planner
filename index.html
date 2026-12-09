@@ -584,6 +584,7 @@
         exSubject: null,
         recordDate: todayStr(),
         flagOnRecord: false,
+        flagDate: todayStr(),
         exFilter: "all",
         openChapters: new Set(), // "bookId|chapter"
         expandedExId: null,
@@ -683,6 +684,7 @@
       let DP = {}; // id -> {value, onChange, allowClear, size}
       let dpOpenId = null;
       let dpView = null;
+      let dpAnchor = null;
       function dpRegister(id, value, onChange, opts) {
         DP[id] = { value: value || "", onChange, allowClear: !!(opts && opts.allowClear), size: (opts && opts.size) || "lg" };
       }
@@ -695,6 +697,7 @@
       }
       function dpToggle(id, btn) {
         if (dpOpenId === id) { closeDP(); return; }
+        dpAnchor = btn || null;
         const dp = DP[id];
         const d = dp.value ? parseDate(dp.value) : new Date();
         dpView = { y: d.getFullYear(), m: d.getMonth() };
@@ -717,7 +720,7 @@
       function dpMove(delta) {
         const d = new Date(dpView.y, dpView.m + delta, 1);
         dpView = { y: d.getFullYear(), m: d.getMonth() };
-        const btn = document.querySelector('[data-dpbtn="' + dpOpenId + '"]');
+        const btn = document.querySelector('[data-dpbtn="' + dpOpenId + '"]') || dpAnchor;
         renderDP(btn);
       }
       function renderDP(btn) {
@@ -763,6 +766,35 @@
           if (lbl) { lbl.textContent = v ? fmtFullDate(v) : "日付を選択"; lbl.style.color = v ? "" : "var(--dim)"; }
           dp.onChange(v);
         }
+      }
+
+      /* ================= ⚑付けた日の選択（記録日と同じミニカレンダーを共用） =================
+         ⚑を付ける操作では必ずこのピッカーを開き、「付けた日」を選んでもらう（初期値は今日）。
+         過去の問題に後から付けるときは過去日を選べる。選ばずに閉じたら付けない。
+         ⚑を外す操作は従来どおり即時（ピッカーなし）。 */
+      let flagPickCb = null;
+      function openFlagDatePicker(anchorEl, initialDate, onPick) {
+        flagPickCb = onPick;
+        closeDP();
+        dpRegister("flagDatePick", initialDate || todayStr(), (v) => {
+          const cb = flagPickCb; flagPickCb = null;
+          if (v && cb) cb(v);
+        });
+        dpToggle("flagDatePick", anchorEl);
+      }
+      /* 付けた後の日付修正：flaggedAtを書き換えれば、フラグ後の回数（flagSinceCount）と
+         次回期限（reviewDueDate）はどちらもflaggedAt起点で再計算される */
+      function editFlagDate(exId, anchorEl) {
+        const f = findExampleAnywhere(exId); if (!f || !f.example.flagged) return;
+        openFlagDatePicker(anchorEl, f.example.flaggedAt || todayStr(), (v) => {
+          f.example.flaggedAt = v;
+          save(); render();
+        });
+      }
+      /* 例題タブ上部の「⚑ 要チェックも付ける」トグル：ONにするとき付けた日を選ぶ */
+      function toggleFlagOnRecord(anchorEl) {
+        if (UI.flagOnRecord) { UI.flagOnRecord = false; render(); return; }
+        openFlagDatePicker(anchorEl, todayStr(), (v) => { UI.flagOnRecord = true; UI.flagDate = v; render(); });
       }
 
       /* ================= render shell ================= */
@@ -1362,14 +1394,14 @@
         let h = '<div class="stack">';
         h += '<section class="panel" aria-label="例題の記録日">';
         h += '<h2 style="font-size:14px;font-weight:700;margin-bottom:4px">例題チェックリスト</h2>';
-        h += '<p class="note" style="margin-bottom:12px">下の科目タブで科目を切り替えると、その科目の冊子だけが表示されます。章はタップで開閉できます。評価ボタンを押すと、ここで選んだ日付で記録されます（同じ日付がすでにある場合は、その日の評価が更新されます）。各問題には最大14回分まで記録でき、「記録（n/14回）」を開くと各回の日付と評価を直したり消したりできます。章や冊子の「一括記録」からは、その範囲の問題にまとめて次の1回分の記録を付けられます。一括記録の画面では問題ごとにチェックで対象／対象外を選べます（最初は全て対象）。一括記録の画面でも、各問題の横の⚑ボタンでその問題だけの要チェックをその場で付け外しできます。評価は○＝できた／△＝曖昧／×＝できなかったで、「苦手」を表すのは評価とは別の赤い⚑（要チェック）です。⚑は○のときでも付けられます：下の「⚑ 要チェックも付ける」トグルをONにして評価ボタンを押すと、記録と一緒に⚑が付きます（一括記録の画面にも同じトグルがあります）。⚑を外すときは各問題の⚑ボタンを押してください。上の「⚑ 要チェック」絞り込みで、旗を付けた問題だけを集めて復習できます。前回の記録から計算した復習期限を過ぎた問題には「復習時期」バッジが付き、タスクタブの「今日の復習」にも一覧で出ます。問題そのものの削除は、誤って消さないように各問題の「編集」画面の中だけにあり、押すとクリックした場所のすぐそばに確認のポップアップが出ます（削除するとチェック記録もすべて消えます）。</p>';
+        h += '<p class="note" style="margin-bottom:12px">下の科目タブで科目を切り替えると、その科目の冊子だけが表示されます。章はタップで開閉できます。評価ボタンを押すと、ここで選んだ日付で記録されます（同じ日付がすでにある場合は、その日の評価が更新されます）。各問題には最大14回分まで記録でき、「記録（n/14回）」を開くと各回の日付と評価を直したり消したりできます。章や冊子の「一括記録」からは、その範囲の問題にまとめて次の1回分の記録を付けられます。一括記録の画面では問題ごとにチェックで対象／対象外を選べます（最初は全て対象）。一括記録の画面でも、各問題の横の⚑ボタンでその問題だけの要チェックをその場で付け外しできます。評価は○＝できた／△＝曖昧／×＝できなかったで、「苦手」を表すのは評価とは別の赤い⚑（要チェック）です。⚑は○のときでも付けられます：下の「⚑ 要チェックも付ける」トグルをONにして評価ボタンを押すと、記録と一緒に⚑が付きます（一括記録の画面にも同じトグルがあります）。⚑を付けるときは、付けた日をミニカレンダーで選べます（初期値は今日。過去の問題に後から付けるときは、その日を選んでください）。付けた後も「⚑ ○/○付け」の表示をタップすれば付けた日を直せて、フラグ後の回数と復習期限もその日付で計算し直されます。⚑を外すときは各問題の⚑ボタンを押してください。上の「⚑ 要チェック」絞り込みで、旗を付けた問題だけを集めて復習できます。前回の記録から計算した復習期限を過ぎた問題には「復習時期」バッジが付き、タスクタブの「今日の復習」にも一覧で出ます。問題そのものの削除は、誤って消さないように各問題の「編集」画面の中だけにあり、押すとクリックした場所のすぐそばに確認のポップアップが出ます（削除するとチェック記録もすべて消えます）。</p>';
         h += '<span class="flabel">記録する日（カレンダーから選択）</span>';
         h += '<div style="display:flex;align-items:center;gap:8px">' + dpButtonHTML("recordDate") +
           (UI.recordDate !== today ? '<button type="button" class="btn-ghost" style="flex-shrink:0" onclick="UI.recordDate=todayStr();render()">今日</button>' : "") + "</div>";
         h += '<p style="margin-top:8px;font-size:12px;font-weight:600">' + fmtDate(UI.recordDate) + "の記録として付けます</p>";
         h += '<div style="display:flex;align-items:flex-start;gap:8px;margin-top:12px">' +
-          '<button type="button" role="switch" aria-checked="' + UI.flagOnRecord + '" aria-label="記録するときに要チェックも付ける" class="switch-btn' + (UI.flagOnRecord ? " on" : "") + '" onclick="UI.flagOnRecord=!UI.flagOnRecord;render()"><span aria-hidden="true" style="font-size:16px;line-height:1">⚑</span>要チェックも付ける<span aria-hidden="true">' + (UI.flagOnRecord ? "ON" : "OFF") + "</span></button>" +
-          '<p class="note" style="padding-top:4px">ONにすると、評価ボタンを押したときに⚑要チェック（苦手）も一緒に付きます。○のときでも付けられます。</p></div>';
+          '<button type="button" role="switch" aria-checked="' + UI.flagOnRecord + '" aria-label="記録するときに要チェックも付ける" class="switch-btn' + (UI.flagOnRecord ? " on" : "") + '" onclick="toggleFlagOnRecord(this)"><span aria-hidden="true" style="font-size:16px;line-height:1">⚑</span>要チェックも付ける<span aria-hidden="true">' + (UI.flagOnRecord ? "ON" : "OFF") + "</span></button>" +
+          '<p class="note" style="padding-top:4px">ONにするとき、付けた日をカレンダーで選べます（初期値は今日）。評価ボタンを押すと、選んだ日付けで⚑要チェック（苦手）も一緒に付きます。○のときでも付けられます。' + (UI.flagOnRecord ? "（付けた日：" + fmtDate(UI.flagDate) + "）" : "") + "</p></div>";
         // 絞り込み
         h += '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:14px" role="group" aria-label="例題の絞り込み">';
         for (const f of EX_FILTERS) {
@@ -1507,9 +1539,9 @@
         let h = '<li id="example-row-' + ex.id + '" style="padding:10px 0" class="' + (UI.highlightId === ex.id ? "row-highlight" : "") + '">';
         h += '<div style="display:flex;align-items:flex-start;gap:4px">' +
           '<p style="flex:1;min-width:0;font-size:14px"><span style="font-weight:700;margin-right:6px">' + esc(ex.label) + "</span>" + esc(ex.title) +
-          (ex.flagged ? ' <span style="font-size:12px;font-weight:700;color:#c53031;vertical-align:middle">' + flagDateLabel(ex) + "</span>" : "") +
+          (ex.flagged ? ' <button type="button" style="min-height:0;padding:2px 4px;border-radius:6px;font-size:12px;font-weight:700;color:#c53031;vertical-align:middle;text-decoration:underline;text-underline-offset:2px" title="付けた日を変更" aria-label="付けた日を変更" onclick="editFlagDate(' + ex.id + ',this)">' + flagDateLabel(ex) + "</button>" : "") +
           (isDue ? ' <span class="chip" style="background:#111;color:#fff;vertical-align:middle">復習時期</span>' : "") + "</p>" +
-          '<button type="button" class="flag-btn ' + (ex.flagged ? "on" : "off") + '" aria-pressed="' + ex.flagged + '" aria-label="「' + esc(ex.label + " " + ex.title) + "」の要チェックを" + (ex.flagged ? "外す" : "付ける") + '" title="' + (ex.flagged ? "要チェックを外す" : "要チェック（苦手な論点）") + '" onclick="toggleFlag(' + ex.id + ')">⚑</button>' +
+          '<button type="button" class="flag-btn ' + (ex.flagged ? "on" : "off") + '" aria-pressed="' + ex.flagged + '" aria-label="「' + esc(ex.label + " " + ex.title) + "」の要チェックを" + (ex.flagged ? "外す" : "付ける") + '" title="' + (ex.flagged ? "要チェックを外す" : "要チェックを付ける（付けた日を選べます）") + '" onclick="toggleFlag(' + ex.id + ',this)">⚑</button>' +
           '<button type="button" aria-expanded="' + expanded + '" aria-label="「' + esc(ex.label + " " + ex.title) + "」の記録（" + ex.checks.length + '/14回分）" onclick="toggleRounds(' + ex.id + ')" style="flex-shrink:0;min-height:2.25rem;border-radius:999px;background:#f5f5f5;padding:4px 8px;font-size:12px;font-weight:600;color:var(--dim)">記録 ' + ex.checks.length + "/14回 " + (expanded ? "▲" : "▼") + "</button>" +
           '<button type="button" class="btn-icon" aria-label="「' + esc(ex.label + " " + ex.title) + '」を編集" onclick="openExampleForm(' + book.id + "," + ex.id + ')">✎</button></div>';
         if (latest) {
@@ -1570,10 +1602,10 @@
           if (ex.flagged) { ex.flagged = false; ex.flaggedAt = null; ex.unflaggedAtCount = ex.checks.length; }
         }
       }
-      function toggleFlag(exId) {
+      function toggleFlag(exId, anchorEl) {
         const f = findExampleAnywhere(exId); if (!f) return;
-        applyFlag(f.example, !f.example.flagged, todayStr());
-        save(); render();
+        if (f.example.flagged) { applyFlag(f.example, false); save(); render(); return; }
+        openFlagDatePicker(anchorEl, todayStr(), (v) => { applyFlag(f.example, true, v); save(); render(); });
       }
       function setCheck(exId, rating) {
         const f = findExampleAnywhere(exId); if (!f) return;
@@ -1585,12 +1617,12 @@
           ex.checks = ex.checks.filter((c) => c.cid !== existing.cid);
         } else if (existing) {
           existing.rating = rating;
-          if (UI.flagOnRecord) applyFlag(ex, true, date);
+          if (UI.flagOnRecord) applyFlag(ex, true, UI.flagDate || date);
         } else {
           if (ex.checks.length >= 14) { showNotice("14回分まで記録済みです。新しい記録を付けるには、いずれかの回を削除してください"); return; }
           ex.checks.push({ cid: cidCounter++, date, rating });
           ex.checks.sort((a, b) => b.date.localeCompare(a.date));
-          if (UI.flagOnRecord) applyFlag(ex, true, date);
+          if (UI.flagOnRecord) applyFlag(ex, true, UI.flagDate || date);
         }
         save(); render();
       }
@@ -1738,6 +1770,7 @@
           date: UI.recordDate,
           rating: "maru",
           flag: false,
+          flagDate: todayStr(),
           selected: new Set(items.filter((ex) => bulkSelectable(ex, UI.recordDate)).map((ex) => ex.id)),
           result: null,
         };
@@ -1782,8 +1815,8 @@
         }
         h += "</div></div>";
         h += '<div><span class="flabel">要チェック（⚑）</span><div style="display:flex;align-items:flex-start;gap:8px">' +
-          '<button type="button" role="switch" aria-checked="' + bulkState.flag + '" aria-label="一括記録で要チェックも付ける" class="switch-btn' + (bulkState.flag ? " on" : "") + '" onclick="bulkState.flag=!bulkState.flag;renderBulkModal()"><span aria-hidden="true" style="font-size:16px;line-height:1">⚑</span>要チェックも付ける<span aria-hidden="true">' + (bulkState.flag ? "ON" : "OFF") + "</span></button>" +
-          '<p class="note" style="padding-top:4px">ONにすると、対象の問題すべてに⚑要チェック（苦手）も付きます。評価が○のときでも付けられます。</p></div></div>';
+          '<button type="button" role="switch" aria-checked="' + bulkState.flag + '" aria-label="一括記録で要チェックも付ける" class="switch-btn' + (bulkState.flag ? " on" : "") + '" onclick="bulkToggleFlagAll(this)"><span aria-hidden="true" style="font-size:16px;line-height:1">⚑</span>要チェックも付ける<span aria-hidden="true">' + (bulkState.flag ? "ON" : "OFF") + "</span></button>" +
+          '<p class="note" style="padding-top:4px">ONにするとき、付けた日をカレンダーで選べます（初期値は今日）。対象の問題すべてに、選んだ日付けで⚑要チェック（苦手）も付きます。評価が○のときでも付けられます。' + (bulkState.flag ? "（付けた日：" + fmtDate(bulkState.flagDate) + "）" : "") + "</p></div></div>";
         // 対象リスト
         const selectable = items.filter((ex) => bulkSelectable(ex, bulkState.date));
         const selectableIds = new Set(selectable.map((ex) => ex.id));
@@ -1808,7 +1841,7 @@
             '<span style="min-width:0;font-size:13px"><span style="font-weight:700">' + esc(ex.label) + "</span> " + esc(ex.title) +
             '<span style="display:block;font-size:11px;color:var(--dim)">記録 ' + ex.checks.length + "/14回" +
             (!sel ? ' ・ <span style="font-weight:700;color:#bf3550">上限到達で対象外</span>' : hasSameDay ? ' ・ <span style="font-weight:600;color:#a97a08">同じ日の記録を更新</span>' : checked ? ' ・ <span style="font-weight:600;color:#2e8b57">対象</span>' : ' ・ <span style="font-weight:600">対象外</span>') + "</span></span></label>" +
-            '<button type="button" class="flag-btn ' + (ex.flagged ? "on" : "off") + '" data-bulkflag="' + ex.id + '" aria-pressed="' + ex.flagged + '" aria-label="「' + esc(ex.label + " " + ex.title) + "」の要チェックを" + (ex.flagged ? "外す" : "付ける") + '" title="要チェックをその場で付け外し" onclick="bulkToggleFlag(' + ex.id + ')">⚑</button></li>';
+            '<button type="button" class="flag-btn ' + (ex.flagged ? "on" : "off") + '" data-bulkflag="' + ex.id + '" aria-pressed="' + ex.flagged + '" aria-label="「' + esc(ex.label + " " + ex.title) + "」の要チェックを" + (ex.flagged ? "外す" : "付ける") + '" title="要チェックをその場で付け外し" onclick="bulkToggleFlag(' + ex.id + ',this)">⚑</button></li>';
         });
         h += "</ul>";
         h += '<p class="note" id="bulkSummary" style="margin-top:8px">' + bulkSummaryText(effective.length, willAdd, willUpdate, unselected, excluded) + "</p></div>";
@@ -1835,10 +1868,18 @@
         checked ? bulkState.selected.add(id) : bulkState.selected.delete(id);
         renderBulkModal();
       }
-      function bulkToggleFlag(exId) {
+      function bulkToggleFlagAll(anchorEl) {
+        if (!bulkState) return;
+        if (bulkState.flag) { bulkState.flag = false; renderBulkModal(); return; }
+        openFlagDatePicker(anchorEl, todayStr(), (v) => { bulkState.flag = true; bulkState.flagDate = v; renderBulkModal(); });
+      }
+      function bulkToggleFlag(exId, anchorEl) {
         const f = findExampleAnywhere(exId); if (!f) return;
-        applyFlag(f.example, !f.example.flagged, todayStr());
-        save();
+        if (f.example.flagged) { applyFlag(f.example, false); save(); syncBulkFlagBtn(exId); return; }
+        openFlagDatePicker(anchorEl, todayStr(), (v) => { applyFlag(f.example, true, v); save(); syncBulkFlagBtn(exId); });
+      }
+      function syncBulkFlagBtn(exId) {
+        const f = findExampleAnywhere(exId); if (!f) return;
         const btn = document.querySelector('[data-bulkflag="' + exId + '"]');
         if (btn) {
           btn.className = "flag-btn " + (f.example.flagged ? "on" : "off");
@@ -1859,7 +1900,7 @@
             else { ex.checks.push({ cid: cidCounter++, date, rating }); ex.checks.sort((a, b) => b.date.localeCompare(a.date)); added++; }
           }
           // 元のプランナーと同じ：⚑は上限で記録できなかった対象にも付け、件数は対象すべてを数える
-          if (bulkState.flag) { applyFlag(ex, true, date); flagged++; }
+          if (bulkState.flag) { applyFlag(ex, true, bulkState.flagDate || date); flagged++; }
         }
         bulkState.result = { added, updated, skipped, flagged };
         save();
