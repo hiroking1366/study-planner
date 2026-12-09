@@ -3,14 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="light" />
-    <link rel="icon" href="data:," />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="学習プランナー" />
     <meta name="theme-color" content="#ffffff" />
+    <meta name="color-scheme" content="light" />
+    <link rel="icon" href="data:," />
     <title>学習プランナー 手帳版</title>
     <style>
       :root {
@@ -355,34 +355,52 @@
         return '<span class="dot" aria-hidden="true" style="width:' + size + "px;height:" + size + "px;background:" + subjectColor(name) + '"></span>';
       }
 
-      /* ================= 復習期限（元のプランナーの reviewDueDate をそのまま移植） ================= */
+      /* ================= 復習期限（2026-12-09確定ルール） =================
+         通常：n＝累計記録回数（復習1回目＝初回。初回という別段階はない）、
+         間隔は最新記録日から。n=1は評価によらず翌日（+1日）。n=2は×・△2日／○5日、
+         n=3は×・△3日／○7日、n=4は×・△7日／○14日、n≧5は×・△7日／○30日。
+         ⚑要チェック：m＝フラグを付けてからの記録回数。m=0はフラグを付けた日が期限。
+         m=1は×・△3日／○5日、m=2・3は×・△3日／○7日、m=4は×・△3日／○14日、
+         m≧5は×・△3日／○30日。フラグを外したら「復習4回目を終えた段階」として
+         数え直す（実効n ＝ 4 ＋ 解除後に増えた記録数）。flaggedAtが無い古い⚑データは
+         全記録をフラグ後として数える互換計算のままにする。 */
+      function flaggedIntervalDays(maru, m) {
+        if (maru) return m === 1 ? 5 : m === 2 || m === 3 ? 7 : m === 4 ? 14 : 30;
+        return 3;
+      }
+      function flagSinceCount(ex) {
+        if (!ex.flaggedAt) return ex.checks.length;
+        return ex.checks.filter((c) => c.date >= ex.flaggedAt).length;
+      }
+      function flagDateLabel(ex) {
+        if (!ex.flagged) return "";
+        if (!ex.flaggedAt) return "⚑ 付けた日不明";
+        const d = parseDate(ex.flaggedAt);
+        return "⚑ " + (d.getMonth() + 1) + "/" + d.getDate() + "付け";
+      }
       function reviewDueDate(ex) {
         const last = ex.checks[0] || null;
-        if (!last) return null;
         const count = ex.checks.length;
-        const maru = last.rating === "maru";
         if (ex.flagged) {
-          const flaggedInterval = (m) => {
-            if (maru) return m === 1 ? 5 : m === 2 || m === 3 ? 7 : m === 4 ? 14 : 30;
-            return 3;
-          };
-          const flaggedAt = ex.flaggedAt;
-          if (flaggedAt) {
-            const since = ex.checks.filter((c) => c.date >= flaggedAt);
-            if (since.length === 0) return flaggedAt;
-            return addDays(last.date, flaggedInterval(since.length));
+          if (ex.flaggedAt) {
+            const m = flagSinceCount(ex);
+            if (m === 0) return ex.flaggedAt;
+            return addDays(last.date, flaggedIntervalDays(last.rating === "maru", m));
           }
-          return addDays(last.date, flaggedInterval(count));
+          if (!last) return null;
+          return addDays(last.date, flaggedIntervalDays(last.rating === "maru", count));
         }
+        if (!last) return null;
+        const maru = last.rating === "maru";
         let n = count;
         if (ex.unflaggedAtCount != null) {
-          n = Math.max(count, 5 + (count - ex.unflaggedAtCount));
+          n = 4 + (count - ex.unflaggedAtCount);
+          if (n < 1) n = 1;
         }
-        if (n === 1) return last.date;
-        if (n === 2) return addDays(last.date, 1);
+        if (n === 1) return addDays(last.date, 1);
         let interval;
-        if (maru) interval = n === 3 ? 5 : n === 4 ? 7 : n === 5 ? 14 : 30;
-        else interval = n === 3 ? 2 : n === 4 ? 3 : 7;
+        if (maru) interval = n === 2 ? 5 : n === 3 ? 7 : n === 4 ? 14 : 30;
+        else interval = n === 2 ? 2 : n === 3 ? 3 : 7;
         return addDays(last.date, interval);
       }
       function collectDueReviews(today) {
@@ -390,7 +408,6 @@
         for (const book of DB.books) {
           for (const ex of book.examples) {
             const last = ex.checks[0] || null;
-            if (!last) continue;
             const due = reviewDueDate(ex);
             if (!due || due > today) continue;
             list.push({ book, example: ex, last, due, overdue: daysBetween(due, today) });
@@ -870,20 +887,22 @@
         h += '<section class="panel" aria-label="今日の復習">';
         h += '<h2 style="font-size:14px;font-weight:700">今日の復習' +
           (dueReviews.length > 0 ? ' <span class="chip" style="background:#111;color:#fff">' + dueReviews.length + "件</span>" : "") + "</h2>";
-        h += '<p class="note" style="margin:4px 0 8px">前回の記録から自動計算した復習期限が来た問題です（通常：復習1回目は初回をやった当日、復習2回目は評価によらず翌日が期限。記録3回目（復習2回目）のあとは×・△2日後／○5日後、記録4回目（復習3回目）のあとは×・△3日後／○7日後、記録5回目（復習4回目）のあとは×・△7日後／○14日後、記録6回目以降（復習5回目以降）は×・△7日後／○30日後。⚑要チェックはフラグを付けてからの回数で数え、1回目は×・△3日後／○5日後、2・3回目は×・△3日後／○7日後、4回目は×・△3日後／○14日後、5回目以降は×・△3日後／○30日後。フラグを付けたあとまだ解いていない問題は、フラグを付けた日が期限です。⚑を外した問題は、通常の復習4回目の段階から計算します）。タップすると例題タブのその問題の場所へ移動します。</p>';
+        h += '<p class="note" style="margin:4px 0 8px">前回の記録から自動計算した復習期限が来た問題です（通常：復習1回目（初回）のあとは評価によらず翌日が期限、復習2回目のあとは×・△2日後／○5日後、復習3回目のあとは×・△3日後／○7日後、復習4回目のあとは×・△7日後／○14日後、復習5回目以降は×・△7日後／○30日後。⚑要チェックはフラグを付けてからの回数で数え、1回目は×・△3日後／○5日後、2・3回目は×・△3日後／○7日後、4回目は×・△3日後／○14日後、5回目以降は×・△3日後／○30日後。フラグを付けたあとまだ解いていない問題は、フラグを付けた日が期限です。⚑を外した問題は、通常の復習4回目を終えた段階から計算します）。タップすると例題タブのその問題の場所へ移動します。</p>';
         if (dueReviews.length === 0) {
           h += '<p style="font-size:14px;color:var(--dim);padding:4px 0">今日が復習期限の問題はありません。例題に記録を付けると、期限が来たものがここに出ます。</p>';
         } else {
           h += '<ul class="divider-list">';
           for (const { book, example, last, overdue } of dueReviews) {
-            const meta = RATING_META[last.rating];
+            const meta = last ? RATING_META[last.rating] : null;
             h += '<li><button type="button" onclick="goExample(' + book.id + "," + example.id + ')" style="display:flex;width:100%;align-items:flex-start;gap:8px;padding:10px 0;text-align:left" aria-label="復習：' + esc(book.subject + " " + book.title + " " + example.chapter + " " + example.label + " " + example.title) + 'を例題タブで開く">' +
               '<span style="margin-top:5px">' + dotHTML(book.subject, 10) + "</span>" +
               '<span style="flex:1;min-width:0">' +
               '<span style="display:block;font-size:12px;font-weight:600;color:var(--dim)">' + esc(book.subject) + "・" + esc(book.title) + (example.chapter ? "・" + esc(example.chapter) : "") + "</span>" +
               '<span style="display:block;font-size:14px"><span style="font-weight:700;margin-right:6px">' + esc(example.label) + "</span>" + esc(example.title) +
-              (example.flagged ? ' <span style="font-weight:700;color:#c53031">⚑</span>' : "") + "</span>" +
-              '<span style="display:block;font-size:12px;color:var(--dim);margin-top:2px">前回：' + fmtDate(last.date) + ' <span style="font-weight:700;color:' + meta.color + '">' + meta.symbol + " " + meta.label + "</span>（" + example.checks.length + "回目）</span>" +
+              (example.flagged ? ' <span style="font-size:12px;font-weight:700;color:#c53031">' + flagDateLabel(example) + "</span>" : "") + "</span>" +
+              (last
+                ? '<span style="display:block;font-size:12px;color:var(--dim);margin-top:2px">前回：' + fmtDate(last.date) + ' <span style="font-weight:700;color:' + meta.color + '">' + meta.symbol + " " + meta.label + "</span>（" + example.checks.length + "回目）</span>"
+                : '<span style="display:block;font-size:12px;color:var(--dim);margin-top:2px">まだ記録がありません</span>') +
               "</span>" +
               '<span class="chip" style="' + (overdue > 0 ? "background:rgba(191,53,80,.12);color:#bf3550" : "background:#f0f0f0;color:#333") + '">' + (overdue > 0 ? "期限から" + overdue + "日" : "今日が期限") + "</span>" +
               "</button></li>";
@@ -1488,6 +1507,7 @@
         let h = '<li id="example-row-' + ex.id + '" style="padding:10px 0" class="' + (UI.highlightId === ex.id ? "row-highlight" : "") + '">';
         h += '<div style="display:flex;align-items:flex-start;gap:4px">' +
           '<p style="flex:1;min-width:0;font-size:14px"><span style="font-weight:700;margin-right:6px">' + esc(ex.label) + "</span>" + esc(ex.title) +
+          (ex.flagged ? ' <span style="font-size:12px;font-weight:700;color:#c53031;vertical-align:middle">' + flagDateLabel(ex) + "</span>" : "") +
           (isDue ? ' <span class="chip" style="background:#111;color:#fff;vertical-align:middle">復習時期</span>' : "") + "</p>" +
           '<button type="button" class="flag-btn ' + (ex.flagged ? "on" : "off") + '" aria-pressed="' + ex.flagged + '" aria-label="「' + esc(ex.label + " " + ex.title) + "」の要チェックを" + (ex.flagged ? "外す" : "付ける") + '" title="' + (ex.flagged ? "要チェックを外す" : "要チェック（苦手な論点）") + '" onclick="toggleFlag(' + ex.id + ')">⚑</button>' +
           '<button type="button" aria-expanded="' + expanded + '" aria-label="「' + esc(ex.label + " " + ex.title) + "」の記録（" + ex.checks.length + '/14回分）" onclick="toggleRounds(' + ex.id + ')" style="flex-shrink:0;min-height:2.25rem;border-radius:999px;background:#f5f5f5;padding:4px 8px;font-size:12px;font-weight:600;color:var(--dim)">記録 ' + ex.checks.length + "/14回 " + (expanded ? "▲" : "▼") + "</button>" +
@@ -1496,7 +1516,11 @@
           const meta = RATING_META[latest.rating];
           h += '<p style="margin-top:2px;font-size:12px;color:var(--dim)">前回：' + fmtDate(latest.date) +
             ' <span style="font-weight:700;color:' + meta.color + '">' + meta.symbol + " " + meta.label + "</span>" +
-            (due ? '<span' + (isDue ? ' style="font-weight:700;color:#bf3550"' : "") + "> ・ 次の復習期限：" + fmtDate(due) + (isDue ? "（過ぎています）" : "") + "</span>" : "") + "</p>";
+            (due ? '<span' + (isDue ? ' style="font-weight:700;color:#bf3550"' : "") + "> ・ 次の復習期限：" + fmtDate(due) + (isDue ? "（過ぎています）" : "") + "</span>" : "") +
+            (ex.flagged ? ' <span style="color:#c53031;font-weight:600">（⚑フラグ後' + flagSinceCount(ex) + "回で計算）</span>" : "") + "</p>";
+        } else if (ex.flagged && due) {
+          h += '<p style="margin-top:2px;font-size:12px;color:var(--dim)">まだ記録がありません' +
+            '<span' + (isDue ? ' style="font-weight:700;color:#bf3550"' : "") + "> ・ 次の復習期限：" + fmtDate(due) + (isDue ? "（過ぎています）" : "") + "</span></p>";
         }
         h += '<div style="display:flex;gap:8px;margin-top:8px" role="group" aria-label="' + esc(ex.label) + 'の評価">';
         for (const r of RATING_ORDER) {
